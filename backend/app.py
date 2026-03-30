@@ -18,9 +18,10 @@ from youtube_transcript_api import (
 
 load_dotenv()
 
-ALLOWED_ORIGINS = [
+DEFAULT_ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://localhost:5173",
+    r"https://.*\.vercel\.app",
 ]
 
 TRANSCRIPT_CHAR_LIMIT = 50000
@@ -40,9 +41,15 @@ class APIError(Exception):
 def create_app() -> Flask:
     app = Flask(__name__)
 
+    configured_origins = os.getenv("ALLOWED_ORIGINS", "")
+    env_origins = [
+        origin.strip() for origin in configured_origins.split(",") if origin.strip()
+    ]
+    allowed_origins = env_origins or DEFAULT_ALLOWED_ORIGINS
+
     CORS(
         app,
-        resources={r"/*": {"origins": ALLOWED_ORIGINS}},
+        resources={r"/*": {"origins": allowed_origins}},
         supports_credentials=False,
     )
 
