@@ -16,6 +16,12 @@ from youtube_transcript_api import (
     YouTubeTranscriptApi,
 )
 
+try:
+    from youtube_transcript_api.proxies import GenericProxyConfig, WebshareProxyConfig
+except ImportError:
+    GenericProxyConfig = None
+    WebshareProxyConfig = None
+
 load_dotenv()
 
 DEFAULT_ALLOWED_ORIGINS = [
@@ -164,9 +170,34 @@ def validate_video_id(video_id: str) -> str:
     raise APIError("Invalid YouTube video ID.", status_code=400)
 
 
+def create_transcript_api_client() -> YouTubeTranscriptApi:
+    webshare_username = (os.getenv("YT_WEBSHARE_PROXY_USERNAME") or "").strip()
+    webshare_password = (os.getenv("YT_WEBSHARE_PROXY_PASSWORD") or "").strip()
+    http_proxy_url = (os.getenv("YT_PROXY_HTTP_URL") or "").strip()
+    https_proxy_url = (os.getenv("YT_PROXY_HTTPS_URL") or "").strip()
+
+    if webshare_username and webshare_password and WebshareProxyConfig:
+        return YouTubeTranscriptApi(
+            proxy_config=WebshareProxyConfig(
+                proxy_username=webshare_username,
+                proxy_password=webshare_password,
+            )
+        )
+
+    if (http_proxy_url or https_proxy_url) and GenericProxyConfig:
+        return YouTubeTranscriptApi(
+            proxy_config=GenericProxyConfig(
+                http_url=http_proxy_url or None,
+                https_url=https_proxy_url or None,
+            )
+        )
+
+    return YouTubeTranscriptApi()
+
+
 def fetch_transcript(video_id: str) -> str:
     try:
-        transcript_api = YouTubeTranscriptApi()
+        transcript_api = create_transcript_api_client()
         transcript_list = transcript_api.list(video_id)
 
         transcript = None
@@ -207,7 +238,17 @@ def fetch_transcript(video_id: str) -> str:
     except APIError:
         raise
     except Exception as error:
-        raise APIError(f"Failed to fetch transcript: {error}", status_code=502) from error
+        error_message = str(error)
+        normalized_message = error_message.lower()
+        if "blocking requests from your ip" in normalized_message or "ipblocked" in normalized_message:
+            raise APIError(
+                "Failed to fetch transcript because YouTube blocked the server IP. "
+                "Configure proxy env vars in Render: YT_PROXY_HTTP_URL and YT_PROXY_HTTPS_URL, "
+                "or Webshare creds via YT_WEBSHARE_PROXY_USERNAME and YT_WEBSHARE_PROXY_PASSWORD.",
+                status_code=502,
+            ) from error
+
+        raise APIError(f"Failed to fetch transcript: {error_message}", status_code=502) from error
 
 
 def generate_extractive_fallback_summary(transcript: str) -> str:
